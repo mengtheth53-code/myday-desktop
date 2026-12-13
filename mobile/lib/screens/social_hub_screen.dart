@@ -6,6 +6,7 @@ import '../core/theme/app_snackbar.dart';
 import '../core/theme/app_theme.dart';
 import '../models/social_models.dart';
 import '../services/social_service.dart';
+import '../services/youtube_sync_service.dart';
 
 /// **Social Hub** — manage YouTube, Facebook & TikTok content and channels offline.
 ///
@@ -23,10 +24,14 @@ class SocialHubScreen extends StatefulWidget {
 
 class _SocialHubScreenState extends State<SocialHubScreen> {
   final _service = SocialService();
+  final _ytSync = YouTubeSyncService();
 
   List<SocialChannelModel> _channels = [];
   List<SocialPostModel> _posts = [];
   Map<int, List<int>> _history = {};
+  YouTubeSyncConfig _ytConfig = const YouTubeSyncConfig();
+  bool _isSyncingYouTube = false;
+  bool _hasAutoSynced = false;
   bool _isLoading = true;
 
   int _tab = 0; // 0 overview, 1 pipeline, 2 calendar, 3 channels
@@ -58,6 +63,7 @@ class _SocialHubScreenState extends State<SocialHubScreen> {
     try {
       final channels = await _service.getChannels();
       final posts = await _service.getPosts();
+      final ytCfg = await _ytSync.loadConfig();
       final history = <int, List<int>>{};
       for (final c in channels) {
         history[c.id] = await _service.getFollowerHistory(c.id);
@@ -67,8 +73,10 @@ class _SocialHubScreenState extends State<SocialHubScreen> {
         _channels = channels;
         _posts = posts;
         _history = history;
+        _ytConfig = ytCfg;
         _isLoading = false;
       });
+      _maybeAutoSyncYouTube(ytCfg);
     } catch (e) {
       if (!mounted) return;
       setState(() => _isLoading = false);
@@ -77,6 +85,56 @@ class _SocialHubScreenState extends State<SocialHubScreen> {
   }
 
   // ---------------- actions ----------------
+
+  void _maybeAutoSyncYouTube(YouTubeSyncConfig cfg) {
+    if (_hasAutoSynced || !cfg.isConfigured || !cfg.autoSync) return;
+    _hasAutoSynced = true;
+    final last = cfg.lastSyncIso != null ? DateTime.tryParse(cfg.lastSyncIso!) : null;
+    if (last != null && DateTime.now().difference(last).inMinutes < 15) return;
+    _syncYouTube(silent: true);
+  }
+
+  Future<void> _syncYouTube({bool silent = false}) async {
+    if (_isSyncingYouTube) return;
+    setState(() => _isSyncingYouTube = true);
+    try {
+      final result = await _ytSync.syncNow();
+      if (mounted && !silent) {
+        AppSnackBar.showSuccess(
+          context,
+          'YouTube synced! ${_compact(result.channel.followers)} subscribers • ${result.videosSynced} videos',
+        );
+      }
+      await _load();
+    } catch (e) {
+      if (mounted && !silent) {
+        AppSnackBar.showError(context, 'YouTube sync failed: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _isSyncingYouTube = false);
+    }
+  }
+
+  Future<void> _openYouTubeConnectDialog() async {
+    final result = await showDialog<Object>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _YouTubeConnectDialog(
+        initialConfig: _ytConfig,
+        onOpenGoogleCloud: () => _openUrl('https://console.cloud.google.com/apis/library/youtube.googleapis.com'),
+      ),
+    );
+    if (result == null || !mounted) return;
+    if (result == 'DISCONNECT') {
+      await _ytSync.disconnect();
+      if (mounted) AppSnackBar.showInfo(context, 'YouTube auto-sync disconnected.');
+      await _load();
+    } else if (result is YouTubeSyncConfig) {
+      await _ytSync.saveConfig(result);
+      await _load();
+      await _syncYouTube(silent: false);
+    }
+  }
 
   Future<void> _openUrl(String url) async {
     final trimmed = url.trim();
@@ -355,21 +413,58 @@ class _SocialHubScreenState extends State<SocialHubScreen> {
           Wrap(
             spacing: 8,
             runSpacing: 8,
-            children: SocialPlatform.all.map((id) {
-              return OutlinedButton.icon(
-                onPressed: () => _openUrl(SocialPlatform.studioUrl(id)),
-                icon: const Icon(Icons.open_in_new_rounded, size: 15, color: Colors.white),
+            children: [
+              ElevatedButton.icon(
+                onPressed: _isSyncingYouTube
+                    ? null
+                    : (_ytConfig.isConfigured ? () => _syncYouTube() : _openYouTubeConnectDialog),
+                icon: _isSyncingYouTube
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : Icon(_ytConfig.isConfigured ? Icons.sync_rounded : Icons.link_rounded, size: 16),
                 label: Text(
-                  SocialPlatform.studioLabel(id),
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12),
+                  _isSyncingYouTube
+                      ? 'Syncing YouTube...'
+                      : (_ytConfig.isConfigured ? 'Sync YouTube Now' : 'Connect YouTube Auto-Sync'),
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
                 ),
-                style: OutlinedButton.styleFrom(
-                  backgroundColor: Colors.white.withValues(alpha: 0.1),
-                  side: BorderSide(color: Colors.white.withValues(alpha: 0.35)),
+                style: ElevatedButton.styleFrom(
+                  minimumSize: const Size(0, 38),
+                  backgroundColor: const Color(0xFFDC2626),
+                  foregroundColor: Colors.white,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
-              );
-            }).toList(),
+              ),
+              if (_ytConfig.isConfigured)
+                OutlinedButton.icon(
+                  onPressed: _openYouTubeConnectDialog,
+                  icon: const Icon(Icons.tune_rounded, size: 15, color: Colors.white),
+                  label: const Text('YouTube API', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12)),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: Colors.white.withValues(alpha: 0.1),
+                    side: BorderSide(color: Colors.white.withValues(alpha: 0.35)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                ),
+              ...SocialPlatform.all.map((id) {
+                return OutlinedButton.icon(
+                  onPressed: () => _openUrl(SocialPlatform.studioUrl(id)),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 15, color: Colors.white),
+                  label: Text(
+                    SocialPlatform.studioLabel(id),
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: Colors.white.withValues(alpha: 0.1),
+                    side: BorderSide(color: Colors.white.withValues(alpha: 0.35)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                );
+              }),
+            ],
           ),
         ],
       ),
@@ -1512,6 +1607,142 @@ class _ChannelDialogState extends State<_ChannelDialog> {
       controller: c,
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
       decoration: InputDecoration(labelText: label),
+    );
+  }
+}
+
+class _YouTubeConnectDialog extends StatefulWidget {
+  final YouTubeSyncConfig initialConfig;
+  final VoidCallback onOpenGoogleCloud;
+
+  const _YouTubeConnectDialog({
+    required this.initialConfig,
+    required this.onOpenGoogleCloud,
+  });
+
+  @override
+  State<_YouTubeConnectDialog> createState() => _YouTubeConnectDialogState();
+}
+
+class _YouTubeConnectDialogState extends State<_YouTubeConnectDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _apiKeyCtrl;
+  late final TextEditingController _channelCtrl;
+  late bool _autoSync;
+  bool _obscureKey = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _apiKeyCtrl = TextEditingController(text: widget.initialConfig.apiKey);
+    _channelCtrl = TextEditingController(text: widget.initialConfig.channelInput);
+    _autoSync = widget.initialConfig.autoSync;
+  }
+
+  @override
+  void dispose() {
+    _apiKeyCtrl.dispose();
+    _channelCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: const Row(
+        children: [
+          Icon(Icons.play_circle_filled_rounded, color: Color(0xFFDC2626)),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text('Connect YouTube Auto-Sync', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 480,
+        child: Form(
+          key: _formKey,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Automatically pulls real subscribers, total views, and your latest 15 videos (views, likes, comments & publish dates) directly into local SQLite.',
+                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: widget.onOpenGoogleCloud,
+                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                  label: const Text('Get Free YouTube Data API v3 Key (Google Cloud)'),
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: _apiKeyCtrl,
+                  obscureText: _obscureKey,
+                  decoration: InputDecoration(
+                    labelText: 'YouTube Data API v3 Key *',
+                    hintText: 'AIzaSy...',
+                    suffixIcon: IconButton(
+                      icon: Icon(_obscureKey ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                      onPressed: () => setState(() => _obscureKey = !_obscureKey),
+                    ),
+                  ),
+                  validator: (v) => (v == null || v.trim().isEmpty) ? 'API Key is required' : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _channelCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Channel @handle, URL, or Channel ID *',
+                    hintText: '@yourchannel or UC...',
+                  ),
+                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Channel @handle or ID is required' : null,
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _autoSync,
+                  onChanged: (v) => setState(() => _autoSync = v),
+                  title: const Text('Auto-sync when opening Social Hub', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                ),
+                const Text(
+                  'Stored locally on your PC only (never uploaded to GitHub).',
+                  style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        if (widget.initialConfig.isConfigured)
+          TextButton(
+            onPressed: () => Navigator.of(context).pop('DISCONNECT'),
+            child: const Text('Disconnect', style: TextStyle(color: AppTheme.danger)),
+          ),
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            minimumSize: const Size(160, 42),
+            backgroundColor: const Color(0xFFDC2626),
+          ),
+          onPressed: () {
+            if (!_formKey.currentState!.validate()) return;
+            Navigator.of(context).pop(
+              YouTubeSyncConfig(
+                apiKey: _apiKeyCtrl.text.trim(),
+                channelInput: _channelCtrl.text.trim(),
+                autoSync: _autoSync,
+                lastSyncIso: widget.initialConfig.lastSyncIso,
+              ),
+            );
+          },
+          child: const Text('Connect & Sync Now'),
+        ),
+      ],
     );
   }
 }

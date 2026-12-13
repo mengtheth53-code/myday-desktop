@@ -1,7 +1,7 @@
 ﻿{
-  "github_repo": "mengtheth53-code/myday-desktop",
-  "asset_name_pattern": "MyDay-Windows-x64*.zip",
-  "current_version": "1.0.0",
-  "check_timeout_seconds": 6,
-  "auto_install": true
+    "github_repo":  "mengtheth53-code/myday-desktop",
+    "asset_name_pattern":  "MyDay-Windows-x64*.zip",
+    "current_version":  "1.0.1",
+    "check_timeout_seconds":  6,
+    "auto_install":  true
 }

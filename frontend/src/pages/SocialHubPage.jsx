@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import {
   Share2,
   Plus,
@@ -15,6 +15,9 @@ import {
   LayoutGrid,
   Columns3,
   Radio,
+  RefreshCw,
+  Link2,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   PLATFORMS,
@@ -26,8 +29,10 @@ import {
   postEngagementRate,
   toLocalDateStr,
 } from '../services/socialHubService';
+import { youtubeSyncService } from '../services/youtubeSyncService';
 import { PostModal } from '../components/social/PostModal';
 import { ChannelModal } from '../components/social/ChannelModal';
+import { YouTubeConnectModal } from '../components/social/YouTubeConnectModal';
 
 const fmt = (n) => {
   const v = Number(n) || 0;
@@ -85,13 +90,46 @@ export function SocialHubPage({ showToast }) {
 
   const [postModal, setPostModal] = useState({ open: false, post: null, date: '', platform: '' });
   const [channelModal, setChannelModal] = useState({ open: false, channel: null, platform: '' });
+  const [ytConfig, setYtConfig] = useState(() => youtubeSyncService.getConfig());
+  const [ytModalOpen, setYtModalOpen] = useState(false);
+  const [isSyncingYt, setIsSyncingYt] = useState(false);
 
   const toast = useCallback((msg, type = 'success') => showToast && showToast(msg, type), [showToast]);
 
   const refresh = () => {
     setChannels(socialHubService.getChannels());
     setPosts(socialHubService.getPosts());
+    setYtConfig(youtubeSyncService.getConfig());
   };
+
+  const handleSyncYouTube = useCallback(
+    async (overrideCfg = null, silent = false) => {
+      setIsSyncingYt(true);
+      try {
+        const res = await youtubeSyncService.syncNow(overrideCfg);
+        refresh();
+        setYtModalOpen(false);
+        if (!silent) {
+          toast(`YouTube synced! ${fmt(res.channel.followers)} subscribers • ${res.videosSynced} videos`);
+        }
+      } catch (err) {
+        if (!silent) {
+          toast(`YouTube sync failed: ${err.message}`, 'error');
+        }
+      } finally {
+        setIsSyncingYt(false);
+      }
+    },
+    [toast]
+  );
+
+  useEffect(() => {
+    const cfg = youtubeSyncService.getConfig();
+    if (!youtubeSyncService.isConfigured(cfg) || !cfg.autoSync) return;
+    const lastMs = cfg.lastSyncIso ? Date.parse(cfg.lastSyncIso) : 0;
+    if (lastMs && Date.now() - lastMs < 15 * 60 * 1000) return;
+    handleSyncYouTube(null, true);
+  }, [handleSyncYouTube]);
 
   const todayStr = toLocalDateStr();
   const monthKey = todayStr.slice(0, 7);
@@ -226,7 +264,39 @@ export function SocialHubPage({ showToast }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-white/70 mr-1">Quick Studio Launcher</span>
+          <span className="text-[11px] font-bold uppercase tracking-wider text-white/70 mr-1">Quick Studio &amp; Sync</span>
+          <button
+            type="button"
+            disabled={isSyncingYt}
+            onClick={() =>
+              youtubeSyncService.isConfigured(ytConfig)
+                ? handleSyncYouTube(null, false)
+                : setYtModalOpen(true)
+            }
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-extrabold shadow-xs disabled:opacity-60"
+          >
+            {youtubeSyncService.isConfigured(ytConfig) ? (
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingYt ? 'animate-spin' : ''}`} />
+            ) : (
+              <Link2 className="w-3.5 h-3.5" />
+            )}
+            {isSyncingYt
+              ? 'Syncing YouTube...'
+              : youtubeSyncService.isConfigured(ytConfig)
+              ? 'Sync YouTube Now'
+              : 'Connect YouTube Auto-Sync'}
+          </button>
+          {youtubeSyncService.isConfigured(ytConfig) && (
+            <button
+              type="button"
+              onClick={() => setYtModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/10 hover:bg-white/20 border border-white/25 rounded-xl text-xs font-bold"
+              title="Configure YouTube API Key & Channel"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              YouTube API
+            </button>
+          )}
           {PLATFORM_IDS.map((id) => (
             <a
               key={id}
@@ -671,6 +741,18 @@ export function SocialHubPage({ showToast }) {
         onClose={() => setChannelModal({ open: false, channel: null, platform: '' })}
         onSave={handleSaveChannel}
         onDelete={handleDeleteChannel}
+      />
+      <YouTubeConnectModal
+        isOpen={ytModalOpen}
+        initialConfig={ytConfig}
+        isSyncing={isSyncingYt}
+        onClose={() => setYtModalOpen(false)}
+        onConnectAndSync={(cfg) => handleSyncYouTube(cfg, false)}
+        onDisconnect={() => {
+          youtubeSyncService.disconnect();
+          refresh();
+          toast('YouTube auto-sync disconnected.', 'info');
+        }}
       />
     </div>
   );
