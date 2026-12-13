@@ -7,6 +7,7 @@ import 'habits_screen.dart';
 import 'my_job_screen.dart';
 import 'planner_screen.dart';
 import 'settings_screen.dart';
+import 'social_hub_screen.dart';
 import 'tasks_screen.dart';
 
 class MainShell extends StatefulWidget {
@@ -27,6 +28,7 @@ class _MainShellState extends State<MainShell> {
     'Habits',
     'Goals',
     'My Job',
+    'Social Hub',
   ];
 
   @override
@@ -48,6 +50,7 @@ class _MainShellState extends State<MainShell> {
         const HabitsScreen(),
         const GoalsScreen(),
         const MyJobScreen(),
+        const SocialHubScreen(),
       ],
     );
 
@@ -241,6 +244,11 @@ class _MainShellState extends State<MainShell> {
                       selectedIcon: Icon(Icons.business_center_rounded),
                       label: Text('My Job'),
                     ),
+                    NavigationRailDestination(
+                      icon: Icon(Icons.share_outlined),
+                      selectedIcon: Icon(Icons.share_rounded),
+                      label: Text('Social Hub'),
+                    ),
                   ],
                 ),
                 const VerticalDivider(width: 1, thickness: 1, color: AppTheme.border),
@@ -283,6 +291,11 @@ class _MainShellState extends State<MainShell> {
                   icon: Icon(Icons.business_center_outlined),
                   selectedIcon: Icon(Icons.business_center_rounded, color: AppTheme.primary),
                   label: 'My Job',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.share_outlined),
+                  selectedIcon: Icon(Icons.share_rounded, color: AppTheme.primary),
+                  label: 'Social',
                 ),
               ],
             ),

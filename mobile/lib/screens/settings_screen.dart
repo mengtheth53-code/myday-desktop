@@ -283,7 +283,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   _buildSettingRow('Database Size', dbSize),
                   _buildSettingRow(
                     'Stored Records',
-                    '${_dbStats?['jobLeads'] ?? 0} Job Leads • ${_dbStats?['tasks'] ?? 0} Tasks • ${_dbStats?['habits'] ?? 0} Habits • ${_dbStats?['goals'] ?? 0} Goals',
+                    '${_dbStats?['jobLeads'] ?? 0} Job Leads • ${_dbStats?['socialChannels'] ?? 0} Channels • ${_dbStats?['socialPosts'] ?? 0} Posts • ${_dbStats?['tasks'] ?? 0} Tasks • ${_dbStats?['habits'] ?? 0} Habits • ${_dbStats?['goals'] ?? 0} Goals',
                   ),
                   const SizedBox(height: 16),
                   Row(

@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { authService } from '../services/authService';
 import { telegramService } from '../services/telegramService';
+import { socialHubService } from '../services/socialHubService';
 
 export function SettingsPage({
   user,
@@ -169,6 +170,7 @@ export function SettingsPage({
       habits,
       goals,
       jobLeads,
+      ...socialHubService.exportAll(),
     };
     const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(backup, null, 2));
     const downloadAnchor = document.createElement('a');
@@ -186,6 +188,7 @@ export function SettingsPage({
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result || '{}'));
+        socialHubService.importAll(parsed);
         if (Array.isArray(parsed.jobLeads) && onRestoreJobLeads) {
           onRestoreJobLeads(parsed.jobLeads);
         }

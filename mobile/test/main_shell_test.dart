@@ -24,6 +24,7 @@ void main() {
     expect(find.text('Habits'), findsOneWidget);
     expect(find.text('Goals'), findsOneWidget);
     expect(find.text('My Job'), findsOneWidget);
+    expect(find.text('Social'), findsOneWidget);
 
     // Tap "Tasks" navigation tab
     await tester.tap(find.text('Tasks'));

@@ -4,9 +4,11 @@ import 'package:path/path.dart' as p;
 import 'package:myday_mobile/core/database/app_database.dart';
 import 'package:myday_mobile/models/habit_model.dart';
 import 'package:myday_mobile/models/job_lead_model.dart';
+import 'package:myday_mobile/models/social_models.dart';
 import 'package:myday_mobile/models/task_model.dart';
 import 'package:myday_mobile/services/habit_service.dart';
 import 'package:myday_mobile/services/job_lead_service.dart';
+import 'package:myday_mobile/services/social_service.dart';
 import 'package:myday_mobile/services/task_service.dart';
 
 void main() {
@@ -94,6 +96,46 @@ void main() {
 
     await taskService.deleteTask(task.id);
     await habitService.deleteHabit(habit.id);
+  });
+
+  test('Offline SQLite stores Social Hub channels, content pipeline, and computes posting streak', () async {
+    final social = SocialService();
+
+    final ch = await social.saveChannel(
+      const SocialChannelModel(
+        platform: SocialPlatform.youtube,
+        name: 'Test YT Channel',
+        handle: '@testyt',
+        followers: 1200,
+        totalViews: 50000,
+        postsCount: 10,
+        engagementRate: 5.5,
+      ),
+    );
+    expect(ch.id, greaterThan(0));
+    final hist = await social.getFollowerHistory(ch.id);
+    expect(hist, equals([1200]));
+
+    final post = await social.savePost(
+      const SocialPostModel(
+        platform: SocialPlatform.tiktok,
+        title: 'Test Short Clip',
+        stage: 'Idea',
+        views: 1000,
+        likes: 100,
+        comments: 10,
+        shares: 10,
+      ),
+    );
+    expect(post.engagementRate, closeTo(12.0, 0.01));
+
+    // Moving to Published without a date stamps today so streak becomes >= 1
+    await social.moveStage(post.id, 'Published');
+    final allPosts = await social.getPosts();
+    expect(SocialService.computePostingStreak(allPosts), greaterThanOrEqualTo(1));
+
+    await social.deletePost(post.id);
+    await social.deleteChannel(ch.id);
   });
 
   test('Real-file SQLite Backup & Restore recovers deleted leads cleanly', () async {

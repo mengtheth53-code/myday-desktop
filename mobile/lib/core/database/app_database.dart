@@ -15,7 +15,7 @@ class AppDatabase {
   AppDatabase._internal();
 
   static const String dbFileName = 'my_personal_app.db';
-  static const int _dbVersion = 1;
+  static const int _dbVersion = 2;
 
   Database? _db;
   Future<Database>? _openingFuture;
@@ -116,6 +116,7 @@ class AppDatabase {
           await db.execute('PRAGMA foreign_keys = ON');
         },
         onCreate: _onCreate,
+        onUpgrade: _onUpgrade,
       );
       debugPrint('[AppDatabase] SQLite ready: $path');
       return db;
@@ -241,6 +242,65 @@ class AppDatabase {
         value TEXT NOT NULL
       )
     ''');
+
+    // 7. Social Hub (YouTube / Facebook / TikTok)
+    await _createSocialTables(db);
+  }
+
+  /// Schema migrations for existing installs (data is always preserved).
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await _createSocialTables(db);
+    }
+  }
+
+  /// Social Hub tables. `IF NOT EXISTS` makes this safe for create, upgrade and restore.
+  Future<void> _createSocialTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS social_channels (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        platform TEXT NOT NULL,
+        name TEXT NOT NULL,
+        handle TEXT,
+        url TEXT,
+        followers INTEGER NOT NULL DEFAULT 0,
+        total_views INTEGER NOT NULL DEFAULT 0,
+        posts_count INTEGER NOT NULL DEFAULT 0,
+        engagement_rate REAL NOT NULL DEFAULT 0,
+        notes TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS social_channel_stats (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        channel_id INTEGER NOT NULL,
+        stat_date TEXT NOT NULL,
+        followers INTEGER NOT NULL DEFAULT 0,
+        total_views INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(channel_id, stat_date),
+        FOREIGN KEY (channel_id) REFERENCES social_channels (id) ON DELETE CASCADE
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS social_posts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        platform TEXT NOT NULL,
+        title TEXT NOT NULL,
+        caption TEXT,
+        hashtags TEXT,
+        video_url TEXT,
+        stage TEXT NOT NULL DEFAULT 'Idea',
+        publish_date TEXT,
+        views INTEGER NOT NULL DEFAULT 0,
+        likes INTEGER NOT NULL DEFAULT 0,
+        comments INTEGER NOT NULL DEFAULT 0,
+        shares INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    ''');
   }
 
   /// Returns basic record counts and file size for the Settings Backup card.
@@ -268,6 +328,8 @@ class AppDatabase {
       'habits': await countTable('habits'),
       'goals': await countTable('goals'),
       'jobLeads': await countTable('job_leads'),
+      'socialChannels': await countTable('social_channels'),
+      'socialPosts': await countTable('social_posts'),
     };
   }
 
@@ -366,6 +428,8 @@ class AppDatabase {
         !names.contains('job_leads')) {
       await _onCreate(db, _dbVersion);
     }
+    // Backups made before Social Hub existed (idempotent).
+    await _createSocialTables(db);
   }
 
   void notifyDataChanged() {

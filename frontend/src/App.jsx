@@ -8,6 +8,7 @@ import { GoalsPage } from './pages/GoalsPage';
 import { ProgressPage } from './pages/ProgressPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { MyJobPage } from './pages/MyJobPage';
+import { SocialHubPage } from './pages/SocialHubPage';
 import { TaskModal } from './components/dashboard/TaskModal';
 import { AuthModal } from './components/auth/AuthModal';
 import { taskService } from './services/taskService';
@@ -510,6 +511,9 @@ export default function App() {
               onCreateSample={handleCreateSampleJobLead}
             />
           )}
+
+          {/* 7. Social Hub — YouTube / Facebook / TikTok content management */}
+          {activeTab === 'social' && <SocialHubPage showToast={showToast} />}
 
           {/* 7. Progress & Productivity Analytics View */}
           {activeTab === 'progress' && (

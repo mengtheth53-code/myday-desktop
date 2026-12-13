@@ -10,6 +10,7 @@ import {
   Sparkles,
   ChevronRight,
   Briefcase,
+  Share2,
 } from 'lucide-react';
 
 export function Sidebar({
@@ -32,6 +33,7 @@ export function Sidebar({
     { id: 'habits', label: 'Habits', icon: Flame, count: habitsCount },
     { id: 'goals', label: 'Goals', icon: Target, count: goalsCount },
     { id: 'my-job', label: 'My Job', icon: Briefcase, count: jobLeadsCount },
+    { id: 'social', label: 'Social Hub', icon: Share2 },
     { id: 'progress', label: 'Progress', icon: BarChart3 },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
