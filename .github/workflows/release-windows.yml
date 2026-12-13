@@ -1,0 +1,63 @@
+name: Release MyDay Windows Desktop
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.1)'
+        required: true
+        default: 'v1.0.1'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Enable Windows Desktop & Fetch Dependencies
+        working-directory: mobile
+        run: |
+          flutter config --enable-windows-desktop
+          flutter pub get
+
+      - name: Run Flutter Analyze & Tests
+        working-directory: mobile
+        run: |
+          flutter analyze
+          flutter test
+
+      - name: Build Windows Release Executable
+        working-directory: mobile
+        run: flutter build windows --release
+
+      - name: Package Release Zip
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $ver = $tag -replace '^[vV]', ''
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          $zipPath = "dist/MyDay-Windows-x64-v$ver.zip"
+          Compress-Archive -Path "mobile/build/windows/x64/runner/Release/*" -DestinationPath $zipPath -CompressionLevel Optimal
+          echo "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+          echo "ZIP_PATH=$zipPath" >> $env:GITHUB_ENV
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: MyDay Desktop ${{ env.RELEASE_TAG }}
+          generate_release_notes: true
+          files: ${{ env.ZIP_PATH }}
