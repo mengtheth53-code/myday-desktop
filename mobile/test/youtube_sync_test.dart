@@ -105,4 +105,52 @@ void main() {
     await social.deletePost(matching.first.id);
     await social.deleteChannel(res2.channel.id);
   });
+
+  test('YouTubeSyncService falls back to Free Public Channel + RSS when API returns 403', () async {
+    final mockClient = MockClient((request) async {
+      if (request.url.host == 'www.googleapis.com') {
+        return http.Response('{"error":{"code":403,"message":"Permission denied on the service."}}', 403);
+      }
+      if (request.url.toString().contains('youtube.com/@kaimorgan.evolve')) {
+        return http.Response(
+          '<meta property="og:title" content="Kai Morgan - Evolve Together">'
+          '"externalId":"UCNharr2YT82_Cx2D36LUvOw"'
+          '"content":"120 subscribers""content":"149 views"',
+          200,
+        );
+      }
+      if (request.url.toString().contains('feeds/videos.xml')) {
+        return http.Response(
+          '<feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">'
+          '<entry><yt:videoId>rss001</yt:videoId><title>First RSS Video</title><published>2026-12-13T08:00:00+00:00</published>'
+          '<media:group><media:community><media:starRating count="15"/><media:statistics views="200"/></media:community></media:group></entry>'
+          '</feed>',
+          200,
+        );
+      }
+      return http.Response('', 404);
+    });
+
+    final service = YouTubeSyncService(client: mockClient);
+    final res = await service.syncNow(
+      overrideConfig: const YouTubeSyncConfig(
+        apiKey: 'AIzaBlockedKey',
+        channelInput: 'https://www.youtube.com/@kaimorgan.evolve',
+      ),
+    );
+
+    expect(res.channel.name, equals('Kai Morgan - Evolve Together'));
+    expect(res.channel.followers, equals(120));
+    expect(res.channel.totalViews, equals(200));
+    expect(res.videosSynced, equals(1));
+
+    final social = SocialService();
+    final posts = await social.getPosts();
+    final match = posts.where((p) => p.videoUrl == 'https://www.youtube.com/watch?v=rss001').toList();
+    expect(match.length, equals(1));
+
+    await service.disconnect();
+    await social.deletePost(match.first.id);
+    await social.deleteChannel(res.channel.id);
+  });
 }

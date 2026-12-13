@@ -1683,14 +1683,13 @@ class _YouTubeConnectDialogState extends State<_YouTubeConnectDialog> {
                   controller: _apiKeyCtrl,
                   obscureText: _obscureKey,
                   decoration: InputDecoration(
-                    labelText: 'YouTube Data API v3 Key *',
-                    hintText: 'AIzaSy...',
+                    labelText: 'YouTube Data API v3 Key (Optional)',
+                    hintText: 'Leave blank for Free Public Sync',
                     suffixIcon: IconButton(
                       icon: Icon(_obscureKey ? Icons.visibility_outlined : Icons.visibility_off_outlined),
                       onPressed: () => setState(() => _obscureKey = !_obscureKey),
                     ),
                   ),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'API Key is required' : null,
                 ),
                 const SizedBox(height: 12),
                 TextFormField(

@@ -17,7 +17,8 @@ class YouTubeSyncConfig {
     this.lastSyncIso,
   });
 
-  bool get isConfigured => apiKey.trim().isNotEmpty && channelInput.trim().isNotEmpty;
+  bool get isConfigured => channelInput.trim().isNotEmpty;
+  bool get hasApiKey => apiKey.trim().isNotEmpty;
 }
 
 class YouTubeSyncResult {
@@ -126,11 +127,32 @@ class YouTubeSyncService {
   }
 
   /// Syncs live YouTube channel stats & recent videos into SQLite.
+  ///
+  /// Uses YouTube Data API v3 when an API key is configured; automatically falls
+  /// back to YouTube's official public channel page + Atom RSS feed if no API key
+  /// is provided or if Google Cloud returns 403 PERMISSION_DENIED.
   Future<YouTubeSyncResult> syncNow({YouTubeSyncConfig? overrideConfig}) async {
     final cfg = overrideConfig ?? await loadConfig();
     if (!cfg.isConfigured) {
-      throw Exception('YouTube API Key and Channel @handle/ID are required.');
+      throw Exception('Please enter your YouTube @handle, Channel URL, or Channel ID.');
     }
+
+    if (cfg.hasApiKey) {
+      try {
+        return await _syncViaDataApi(cfg);
+      } catch (e) {
+        final msg = e.toString().toLowerCase();
+        // Automatically fall back to free public RSS sync when Google Cloud blocks the key (403)
+        if (!msg.contains('403') && !msg.contains('permission') && !msg.contains('access_denied')) {
+          rethrow;
+        }
+      }
+    }
+
+    return _syncViaPublicRss(cfg);
+  }
+
+  Future<YouTubeSyncResult> _syncViaDataApi(YouTubeSyncConfig cfg) async {
 
     final channelQuery = parseChannelQuery(cfg.channelInput);
     final channelUri = Uri.https('www.googleapis.com', '/youtube/v3/channels', {
@@ -286,6 +308,186 @@ class YouTubeSyncService {
 
     _db.notifyDataChanged();
     return YouTubeSyncResult(channel: savedChannel, videosSynced: syncedVideos.length);
+  }
+
+  /// Free fallback using the public YouTube channel page + official Atom RSS feed
+  /// (`https://www.youtube.com/feeds/videos.xml?channel_id=...`).
+  Future<YouTubeSyncResult> _syncViaPublicRss(YouTubeSyncConfig cfg) async {
+    final query = parseChannelQuery(cfg.channelInput);
+    final String pageUrl = query.containsKey('id')
+        ? 'https://www.youtube.com/channel/${query['id']}'
+        : 'https://www.youtube.com/@${query['forHandle']}';
+
+    final pageRes = await _client.get(
+      Uri.parse(pageUrl),
+      headers: const {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    );
+    if (pageRes.statusCode < 200 || pageRes.statusCode >= 300) {
+      throw Exception('Could not load YouTube channel "$pageUrl" (HTTP ${pageRes.statusCode}).');
+    }
+
+    final html = utf8.decode(pageRes.bodyBytes, allowMalformed: true);
+    final channelId = query['id'] ??
+        RegExp(r'"externalId":"(UC[\w-]+)"').firstMatch(html)?.group(1) ??
+        RegExp(r'channel_id=(UC[\w-]+)').firstMatch(html)?.group(1) ??
+        '';
+    if (channelId.isEmpty) {
+      throw Exception('Could not resolve YouTube Channel ID for "${cfg.channelInput}".');
+    }
+
+    final title = _unescapeHtml(
+      RegExp(r'<meta property="og:title" content="([^"]+)"').firstMatch(html)?.group(1) ??
+          'YouTube Channel',
+    );
+    final handle = query.containsKey('forHandle') ? '@${query['forHandle']}' : '';
+    final profileUrl = handle.isNotEmpty
+        ? 'https://www.youtube.com/$handle'
+        : 'https://www.youtube.com/channel/$channelId';
+
+    final subMatch = RegExp(r'"content":"([0-9.,]+[KMB]?)\s+subscribers?"', caseSensitive: false).firstMatch(html) ??
+        RegExp(r'"subscriberCountText":\{"simpleText":"([0-9.,]+[KMB]?)\s+subscribers?"', caseSensitive: false).firstMatch(html);
+    final vidCountMatch = RegExp(r'"content":"([0-9.,]+[KMB]?)\s+videos?"', caseSensitive: false).firstMatch(html);
+    final viewsMatch = RegExp(r'"content":"([0-9.,]+[KMB]?)\s+views?"', caseSensitive: false).firstMatch(html);
+
+    final subscribers = _parseCompactCount(subMatch?.group(1));
+    int videoCount = _parseCompactCount(vidCountMatch?.group(1));
+    int totalViews = _parseCompactCount(viewsMatch?.group(1));
+
+    // Fetch official YouTube Atom RSS feed for up to 15 latest videos
+    final List<SocialPostModel> syncedVideos = [];
+    final rssRes = await _client.get(
+      Uri.parse('https://www.youtube.com/feeds/videos.xml?channel_id=$channelId'),
+    );
+    if (rssRes.statusCode == 200) {
+      final xmlText = utf8.decode(rssRes.bodyBytes, allowMalformed: true);
+      final entries = RegExp(r'<entry>([\s\S]*?)</entry>').allMatches(xmlText);
+      final existingPosts = await _social.getPosts();
+
+      for (final m in entries) {
+        final block = m.group(1) ?? '';
+        final vidId = RegExp(r'<yt:videoId>([^<]+)</yt:videoId>').firstMatch(block)?.group(1)?.trim() ?? '';
+        if (vidId.isEmpty) continue;
+
+        final vTitle = _unescapeHtml(
+          RegExp(r'<title>([^<]+)</title>').firstMatch(block)?.group(1)?.trim() ?? 'Untitled Video',
+        );
+        final pubRaw = RegExp(r'<published>([^<]+)</published>').firstMatch(block)?.group(1)?.trim() ?? '';
+        final pubDate = pubRaw.length >= 10 ? pubRaw.substring(0, 10) : null;
+        final views = int.tryParse(
+              RegExp(r'<media:statistics[^>]*views="(\d+)"').firstMatch(block)?.group(1) ?? '0',
+            ) ??
+            0;
+        final likes = int.tryParse(
+              RegExp(r'<media:starRating[^>]*count="(\d+)"').firstMatch(block)?.group(1) ?? '0',
+            ) ??
+            0;
+        final vUrl = 'https://www.youtube.com/watch?v=$vidId';
+
+        int existingId = 0;
+        for (final p in existingPosts) {
+          if (p.videoUrl == vUrl) {
+            existingId = p.id;
+            break;
+          }
+        }
+
+        final saved = await _social.savePost(
+          SocialPostModel(
+            id: existingId,
+            platform: SocialPlatform.youtube,
+            title: vTitle,
+            videoUrl: vUrl,
+            stage: 'Published',
+            publishDate: pubDate,
+            views: views,
+            likes: likes,
+          ),
+        );
+        syncedVideos.add(saved);
+      }
+
+      if (videoCount < syncedVideos.length) {
+        videoCount = syncedVideos.length;
+      }
+      final rssViewsSum = syncedVideos.fold<int>(0, (acc, v) => acc + v.views);
+      if (rssViewsSum > totalViews) {
+        totalViews = rssViewsSum;
+      }
+    }
+
+    double avgEngagement = 0;
+    final videosWithViews = syncedVideos.where((v) => v.views > 0).toList();
+    if (videosWithViews.isNotEmpty) {
+      final sum = videosWithViews.fold<double>(0, (acc, v) => acc + v.engagementRate);
+      avgEngagement = double.parse((sum / videosWithViews.length).toStringAsFixed(2));
+    }
+
+    final existingChannels = await _social.getChannels();
+    int existingChId = 0;
+    for (final c in existingChannels) {
+      if (c.platform == SocialPlatform.youtube) {
+        existingChId = c.id;
+        break;
+      }
+    }
+
+    final savedChannel = await _social.saveChannel(
+      SocialChannelModel(
+        id: existingChId,
+        platform: SocialPlatform.youtube,
+        name: title,
+        handle: handle,
+        url: profileUrl,
+        followers: subscribers,
+        totalViews: totalViews,
+        postsCount: videoCount,
+        engagementRate: avgEngagement,
+        notes: 'Auto-synced via YouTube Public Feed',
+      ),
+    );
+
+    await saveConfig(
+      YouTubeSyncConfig(
+        apiKey: cfg.apiKey,
+        channelInput: cfg.channelInput,
+        autoSync: cfg.autoSync,
+        lastSyncIso: DateTime.now().toIso8601String(),
+      ),
+    );
+
+    _db.notifyDataChanged();
+    return YouTubeSyncResult(channel: savedChannel, videosSynced: syncedVideos.length);
+  }
+
+  static int _parseCompactCount(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return 0;
+    final s = raw.trim().replaceAll(',', '').toUpperCase();
+    double multiplier = 1;
+    String numPart = s;
+    if (s.endsWith('K')) {
+      multiplier = 1000;
+      numPart = s.substring(0, s.length - 1);
+    } else if (s.endsWith('M')) {
+      multiplier = 1000000;
+      numPart = s.substring(0, s.length - 1);
+    } else if (s.endsWith('B')) {
+      multiplier = 1000000000;
+      numPart = s.substring(0, s.length - 1);
+    }
+    final val = double.tryParse(numPart) ?? 0;
+    return (val * multiplier).round();
+  }
+
+  static String _unescapeHtml(String s) {
+    return s
+        .replaceAll('&amp;', '&')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>');
   }
 
   Map<String, dynamic> _decodeOrThrow(http.Response response, String context) {
